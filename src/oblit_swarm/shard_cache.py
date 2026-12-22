@@ -21,6 +21,7 @@ TOKENIZER_FILENAMES = (
     "special_tokens_map.json",
     "tokenizer.model",
     "generation_config.json",
+    "chat_template.jinja",
 )
 
 
