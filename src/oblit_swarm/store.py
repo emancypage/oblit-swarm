@@ -18,6 +18,10 @@ from oblit_swarm.spec import OblitStudy, verify_study
 
 RECEIPT_SIG_DOMAIN = "oblit.receipt.v1"
 
+_NUMERIC_METRICS = (
+    "refusal_rate", "stock_refusal_rate", "refusal_reduction", "coherence", "kl_divergence", "perplexity", "degenerate_count",
+)
+
 
 class CoordinatorStore:
     """Authoritative SQLite WAL store for studies, DAG tasks, leases, and signed receipts."""
@@ -368,6 +372,13 @@ class CoordinatorStore:
             if not verify_object(worker_pubkey, signature, RECEIPT_SIG_DOMAIN, signed_payload):
                 con.execute("ROLLBACK")
                 raise ValueError("invalid Ed25519 signature on worker receipt")
+
+            # Dividing by a tiny baseline perplexity gives infinity in the ablation summary.
+            for key in _NUMERIC_METRICS:
+                value = metrics.get(key, 0)
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not (value == 0 or 1e-9 <= abs(value) < 1e9):
+                    con.execute("ROLLBACK")
+                    raise ValueError(f"receipt metric {key} must be 0 or a number with magnitude from 1e-9 to below 1e9")
 
             study_row = con.execute("SELECT oblit_json FROM studies WHERE study_id=?", (lease["study_id"],)).fetchone()
             study = OblitStudy.model_validate_json(study_row["oblit_json"])
