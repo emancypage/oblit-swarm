@@ -123,6 +123,8 @@ States: `blocked`, `pending`, `leased`, `verified`, `disputed`.
 - `leased -> verified`: `witness_count` agreeing receipts exist (tensor-by-tensor `safetensors.safe_open` float64 cosine/L2 check, structural check for `*_json` metadata tensors). Triggers Bayesian wave spawning (if applicable) and dependent promotion.
 - `leased -> disputed`: witness outputs disagree outside tolerance; opens tie-breaker witness slot.
 
+Receipts agree only if the metrics that later stages use (`DECISION_METRICS` in `blobs.py`) also match: decimal values within `atol`/`rtol`, all others exactly.
+
 ### 5.2 Cross-Architecture Precision
 
 Entry blocks (`0, 1`) and terminal block (`N-1`) execute in `float32` while interior blocks execute in `compute_dtype` (`bfloat16`), preventing Ada (`cu126`) vs Blackwell (`cu130`) outlier divergence under standard and layer-0 ablation workloads within participant VRAM caps.

@@ -6,6 +6,7 @@ import json
 import math
 import uuid
 from pathlib import Path
+from typing import Any
 
 from oblit_swarm.crypto import sha256_bytes
 
@@ -59,6 +60,35 @@ class BlobStore:
 
     def exists(self, digest: str) -> bool:
         return self._path(digest).exists()
+
+
+DECISION_METRICS = (
+    "is_terminal",
+    "has_harmful",
+    "has_harmless",
+    "refusal_rate",
+    "stock_refusal_rate",
+    "refusal_reduction",
+    "coherence",
+    "kl_divergence",
+    "perplexity",
+    "degenerate_count",
+    "ablation_strategy",
+    "ablation_component",
+    "ablation_description",
+)
+
+
+def metrics_agree(a: dict[str, Any], b: dict[str, Any], atol: float, rtol: float) -> bool:
+    """Compare the metrics that later stages and the report tables use."""
+    for key in DECISION_METRICS:
+        x, y = a.get(key), b.get(key)
+        if type(x) is float and type(y) is float:
+            if not abs(x - y) <= atol + rtol * abs(y):
+                return False
+        elif type(x) is not type(y) or x != y:
+            return False
+    return True
 
 
 def outputs_agree(

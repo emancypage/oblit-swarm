@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from oblit_swarm.blobs import BlobStore, outputs_agree
+from oblit_swarm.blobs import BlobStore, metrics_agree, outputs_agree
 from oblit_swarm.crypto import verify_object
 from oblit_swarm.dag import build_bayesian_trial_tasks, build_task_dag
 from oblit_swarm.db_schema import SCHEMA_SQL
@@ -419,9 +419,11 @@ class CoordinatorStore:
             elif len(all_receipts) >= target:
                 # Find any cluster of >= target agreeing receipts.
                 for r_base in all_receipts:
+                    base_metrics = json.loads(r_base["metrics_json"])
                     agreeing = [
                         r for r in all_receipts
-                        if outputs_agree(r_base["output_digest"], r["output_digest"], self.blobs, ver.atol, ver.rtol)
+                        if metrics_agree(base_metrics, json.loads(r["metrics_json"]), ver.atol, ver.rtol)
+                        and outputs_agree(r_base["output_digest"], r["output_digest"], self.blobs, ver.atol, ver.rtol)
                     ]
                     if len(agreeing) >= target:
                         settled = True
