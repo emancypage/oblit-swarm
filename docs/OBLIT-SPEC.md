@@ -70,7 +70,7 @@ Manifest format, trust boundaries, DAG scheduling, and worker execution contract
         "require_distinct_host": true,
         "atol": 0.02,
         "rtol": 0.02,
-        "compute_dtype": "bfloat16"
+        "compute_dtype": "float32"
       },
       "applicability": []
     }
@@ -125,7 +125,7 @@ States: `blocked`, `pending`, `leased`, `verified`, `disputed`.
 
 ### 5.2 Cross-Architecture Precision
 
-Entry blocks (`0, 1`) and terminal block (`N-1`) execute in `float32` while interior blocks execute in `compute_dtype` (`bfloat16`), preventing Ada (`cu126`) vs Blackwell (`cu130`) outlier divergence under standard and layer-0 ablation workloads within participant VRAM caps.
+Entry blocks (`0, 1`) and terminal block (`N-1`) execute in `float32` while interior blocks execute in `compute_dtype` (default `float32`), preventing Ada (`cu126`) vs Blackwell (`cu130`) outlier divergence under standard and layer-0 ablation workloads within participant VRAM caps.
 
 ### 5.3 Concurrent Participant Resource Limits
 

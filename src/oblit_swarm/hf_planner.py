@@ -63,12 +63,13 @@ def plan_partitions(
 ) -> list[PartitionSpec]:
     """Group contiguous layers into bounded partitions matching target_vram_mb."""
     shard_sizes = {s.filename: s.size_bytes for s in shards}
-    total_weight_bytes = sum(shard_sizes.values())
+    # Workers compute in float32, so 16-bit files take twice their size in memory.
+    total_weight_bytes = sum(shard_sizes.values()) * 2
     bytes_per_layer = max(1, total_weight_bytes // max(1, num_hidden_layers))
 
     if layers_per_partition is None:
-        # Leave ~35% headroom for activations, KV/residuals, and CUDA allocator overhead.
-        usable_weight_bytes = int(target_vram_mb * 1024 * 1024 * 0.65)
+        # Leave ~50% headroom for activations, KV/residuals, and CUDA allocator overhead.
+        usable_weight_bytes = int(target_vram_mb * 1024 * 1024 * 0.5)
         lpp = max(1, usable_weight_bytes // bytes_per_layer)
         max_lpp = max(1, math.ceil(num_hidden_layers / max(1, min_partitions)))
         lpp = min(lpp, max_lpp)
@@ -109,7 +110,7 @@ def plan_partitions(
         # Estimate actual active slice weight bytes proportionally for VRAM.
         slice_weight_bytes = int(total_weight_bytes * ((end - first) / num_hidden_layers))
         if inc_embed or inc_head:
-            slice_weight_bytes = min(shard_disk_bytes, int(slice_weight_bytes * 1.15))
+            slice_weight_bytes = min(shard_disk_bytes * 2, int(slice_weight_bytes * 1.15))
         slice_weight_bytes = max(slice_weight_bytes, 16 * 1024 * 1024)
         est_vram_mb = max(256, int(math.ceil((slice_weight_bytes / (1024 * 1024)) * 1.35)) + 256)
         est_ram_mb = max(512, int(math.ceil((slice_weight_bytes / (1024 * 1024)) * 1.6)) + 512)

@@ -64,7 +64,7 @@ class VerificationPolicy(BaseModel):
     require_distinct_host: bool = True
     atol: float = Field(default=0.02, gt=0.0)
     rtol: float = Field(default=0.02, gt=0.0)
-    compute_dtype: str = "bfloat16"
+    compute_dtype: str = "float32"
 
 
 class WorkflowSpec(BaseModel):
