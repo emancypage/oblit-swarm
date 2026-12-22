@@ -77,6 +77,9 @@ oblit rotate-routing study.oblit --tracker https://new-swarm.example
 
 # Download JSON, CSV, and HTML analytics bundle
 oblit report https://swarm.example <study_id> --out-dir ./report
+
+# Rebuild the winning model from the original weights and the verified edits
+oblit export study.oblit --out-dir ./model
 ```
 
 ## Build and Test

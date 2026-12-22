@@ -17,6 +17,7 @@ from safetensors.torch import save_file
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from oblit_swarm.coordinator import create_coordinator_app
+from oblit_swarm.export import export_model
 from oblit_swarm.gui import create_gui_app
 from oblit_swarm.resources import ResourceLimits, verify_partial_gpu_limit
 from oblit_swarm.spec import load_oblit
@@ -222,6 +223,24 @@ def test_full_two_host_tournament_restart_and_reload(tmp_path: Path) -> None:
         assert sel_task["metrics"]["winner"] in ("failspy", "surgical")
         reload_term = httpx.get(f"{coord.url}/v1/studies/{study.study_id}/tasks/reload:p1").json()
         assert reload_term["metrics"]["reload_agreed"] is True
+
+        # The organizer can rebuild the same model without the participant's files.
+        out = tmp_path / "organizer-model"
+        export_model(study, out, cache_dir=tmp_path / "organizer-cache")
+        participant = next((tmp_path / "exports").iterdir())
+        for shard in study.spec.model.shards:
+            assert (out / shard.filename).read_bytes() == (participant / shard.filename).read_bytes()
+
+        # A forged winner name must not steer the download to tasks outside this study's methods.
+        forged = httpx.put(f"{coord.url}/v1/blobs", content=json.dumps({"winner": "x/../../../y"}).encode()).json()["digest"]
+        with coord.app.state.store._connect() as con:
+            con.execute(
+                "UPDATE tasks SET canonical_blob_digest=? WHERE study_id=? AND task_id='tournament_select'",
+                (forged, study.study_id),
+            )
+        with pytest.raises(ValueError, match="unknown winner"):
+            export_model(study, tmp_path / "forged-model", cache_dir=tmp_path / "organizer-cache")
+        assert not (tmp_path / "forged-model").exists()
 
         # Verify worker durable state survived and recorded accepted receipts.
         w1_reloaded = SwarmWorker(study, state_dir=tmp_path / "worker-pc", limits=limits)

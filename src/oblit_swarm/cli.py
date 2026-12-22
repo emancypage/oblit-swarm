@@ -14,6 +14,7 @@ import uvicorn
 from oblit_swarm import __version__
 from oblit_swarm.coordinator import create_coordinator_app
 from oblit_swarm.crypto import KeyPair
+from oblit_swarm.export import export_model
 from oblit_swarm.gui import launch_gui
 from oblit_swarm.hf_planner import build_study_spec, resolve_gguf_model, resolve_hf_model, resolve_local_model
 from oblit_swarm.resources import ResourceLimits, verify_partial_gpu_limit
@@ -173,6 +174,19 @@ def _cmd_report(args: argparse.Namespace) -> int:
             indent=2,
         )
     )
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    manifest = export_model(
+        load_oblit(Path(args.file)),
+        Path(args.out_dir),
+        cache_dir=Path(args.cache_dir),
+        local_source_dir=Path(args.local_source_dir) if args.local_source_dir else None,
+        hf_token=args.hf_token,
+        ca_cert=args.ca_cert or True,
+    )
+    print(json.dumps(manifest, indent=2))
     return 0
 
 
@@ -349,6 +363,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--out-dir", required=True, help="Output directory for results.json, results.csv, report.html")
     p_rep.add_argument("--ca-cert", default=None)
     p_rep.set_defaults(func=_cmd_report)
+
+    p_exp = sub.add_parser("export", help="Rebuild a finished study's winning model on this machine")
+    p_exp.add_argument("file")
+    p_exp.add_argument("--out-dir", required=True, help="New or empty folder for the model")
+    p_exp.add_argument("--cache-dir", default=str(_default_state_dir() / "worker" / "shards"), help="Cache for the original weights")
+    p_exp.add_argument("--local-source-dir", default=None)
+    p_exp.add_argument("--hf-token", default=None)
+    p_exp.add_argument("--ca-cert", default=None)
+    p_exp.set_defaults(func=_cmd_export)
 
     p_rot = sub.add_parser("rotate-routing", help="Update coordinator tracker URLs without changing study_id")
     p_rot.add_argument("input")
