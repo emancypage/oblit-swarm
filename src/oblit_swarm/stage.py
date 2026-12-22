@@ -328,6 +328,7 @@ class PartitionStage:
         x: torch.Tensor,
         *,
         pacer: ComputePacer | None = None,
+        all_logits: bool = False,
     ) -> tuple[torch.Tensor, dict[int, torch.Tensor]]:
         """Run one forward pass through [first, end). Returns (output_tensor, {layer_idx: last_token_fp32})."""
         x = x.to(self.device)
@@ -384,6 +385,6 @@ class PartitionStage:
             pacer.flush()
 
         if self.head is not None and self.norm is not None:
-            logits = torch.nn.functional.linear(self.norm(x.to(self.dtype)), self.head)[0, -1].to(torch.float32).cpu().contiguous()
-            return logits, probes
+            logits = torch.nn.functional.linear(self.norm(x.to(self.dtype)), self.head)[0]
+            return (logits if all_logits else logits[-1]).to(torch.float32).cpu().contiguous(), probes
         return x.to(torch.float32).cpu().contiguous(), probes

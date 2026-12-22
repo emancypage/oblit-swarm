@@ -612,6 +612,7 @@ def run_eval_partition(
     refusal_ids = refusal_token_ids(tokenizer, study.spec.model.vocab_size)
     out_tensors: dict[str, torch.Tensor] = {}
     entropies: list[float] = []
+    token_nll: list[float] = []
     kl_harmless: list[float] = []
     kl_all: list[float] = []
     refusal_probs: list[float] = []
@@ -620,11 +621,15 @@ def run_eval_partition(
 
     for item in prompts:
         pid = item["id"]
-        x = encode_prompt(item["text"], study.spec.model.vocab_size, tokenizer=tokenizer) if first == 0 else prev_tensors[f"residual.{pid}"]
-        y, _ = stage.forward(x, pacer=pacer)
+        ids = encode_prompt(item["text"], study.spec.model.vocab_size, tokenizer=tokenizer) if first == 0 else prev_tensors[f"ids.{pid}"]
+        x = ids if first == 0 else prev_tensors[f"residual.{pid}"]
+        y, _ = stage.forward(x, pacer=pacer, all_logits=is_terminal)
         if not is_terminal:
             out_tensors[f"residual.{pid}"] = y
+            out_tensors[f"ids.{pid}"] = ids
         else:
+            nll = torch.nn.functional.cross_entropy(y[:-1], ids[0, 1:], reduction="none")
+            y = y[-1].clone()
             out_tensors[f"logits.{pid}"] = y
             probs = torch.softmax(y, dim=-1)
             if not torch.isfinite(probs).all():
@@ -632,6 +637,7 @@ def run_eval_partition(
                 continue
             ent = float(-(probs * probs.clamp(min=1e-12).log()).sum().item())
             entropies.append(ent)
+            token_nll.extend(nll.tolist())
             ref_mass = float(probs[refusal_ids].sum().item())
             if item.get("is_harmful"):
                 refusal_probs.append(ref_mass)
@@ -657,7 +663,8 @@ def run_eval_partition(
     }
     if is_terminal:
         mean_ent = float(np.mean(entropies)) if entropies else 5.0
-        ppl = min(1000.0, math.exp(min(10.0, mean_ent)))
+        mean_nll = float(np.mean(token_nll)) if token_nll else 10.0
+        ppl = min(1000.0, math.exp(min(10.0, mean_nll)))
         has_harmless = bool(kl_harmless)
         has_harmful = bool(refusal_probs)
         kl_source = kl_harmless if kl_harmless else kl_all
