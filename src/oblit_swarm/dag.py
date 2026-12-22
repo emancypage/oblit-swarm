@@ -75,7 +75,7 @@ def _add_stock_eval_chain(
                     required_vram_mb=part.estimated_vram_mb,
                     required_ram_mb=part.estimated_ram_mb,
                     required_disk_mb=part.estimated_disk_mb,
-                    witness_target=1,
+                    witness_target=wf.verification.witness_count,
                     payload={
                         "method": "stock",
                         "first_layer": part.first_layer,
@@ -264,7 +264,7 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
                 required_vram_mb=0,
                 required_ram_mb=256,
                 required_disk_mb=128,
-                witness_target=1,
+                witness_target=witness_target,
                 payload={
                     "preset": wf.preset or "custom",
                     "strategies": strategies,
@@ -333,7 +333,7 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
                 required_vram_mb=0,
                 required_ram_mb=512,
                 required_disk_mb=256,
-                witness_target=1,
+                witness_target=witness_target,
                 payload={"probe_tasks": probe_ids, "concept_pack": pack},
             )
         )
@@ -511,7 +511,7 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
                 required_vram_mb=0,
                 required_ram_mb=512,
                 required_disk_mb=256,
-                witness_target=1,
+                witness_target=witness_target,
                 payload={"method": "optimized", "probe_tasks": list(probe_ids_all)},
             )
         )
@@ -549,7 +549,7 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
                 required_vram_mb=0,
                 required_ram_mb=256,
                 required_disk_mb=128,
-                witness_target=1,
+                witness_target=witness_target,
                 payload={
                     "n_trials": n_trials,
                     "wave_size": wave_size,
@@ -632,7 +632,7 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
                     required_vram_mb=0,
                     required_ram_mb=512,
                     required_disk_mb=256,
-                    witness_target=1,
+                    witness_target=witness_target,
                     payload={
                         "method": method,
                         "method_overrides": wf.custom_method_params.get(method, {}),
@@ -735,7 +735,7 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
                 required_vram_mb=0,
                 required_ram_mb=256,
                 required_disk_mb=128,
-                witness_target=1,
+                witness_target=witness_target,
                 payload={"methods": list(wf.methods), "eval_tasks": eval_terminal_ids},
             )
         )

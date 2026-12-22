@@ -104,6 +104,11 @@ def run_probe_partition(
     }
 
 
+def _prompt_order(item: tuple[str, torch.Tensor]) -> tuple[int, str]:
+    # load() returns keys in random order, but rows are paired by position. Length first puts prompt 2 before 10.
+    return len(item[0]), item[0]
+
+
 def run_distill(
     study: OblitStudy,
     payload: dict[str, Any],
@@ -120,7 +125,7 @@ def run_distill(
     harmless_by_layer: dict[int, list[torch.Tensor]] = {i: [] for i in range(num_layers)}
     for raw in probe_blobs.values():
         tensors = load_st_bytes(raw)
-        for key, vec in tensors.items():
+        for key, vec in sorted(tensors.items(), key=_prompt_order):
             if not key.startswith("probe."):
                 continue
             parts = key.split(".")
@@ -276,7 +281,7 @@ def run_concept_extract(
 
     for raw in probe_blobs.values():
         tensors = load_st_bytes(raw)
-        for key, vec in tensors.items():
+        for key, vec in sorted(tensors.items(), key=_prompt_order):
             if not key.startswith("probe."):
                 continue
             parts = key.split(".")

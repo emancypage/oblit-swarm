@@ -110,6 +110,8 @@ Manifest format, trust boundaries, DAG scheduling, and worker execution contract
 | `concept` | `concept_probe -> concept_extract -> edit -> evaluate -> export -> reload_verify` | Static |
 | `full_study` | `probe -> distill -> edit -> evaluate -> tournament_select -> export -> reload_verify` | Static |
 
+Every stage uses the configured `witness_count` except `export` and `reload_verify`, which always use one witness.
+
 ## 5. State Machines
 
 ### 5.1 Coordinator Task States (`tasks` table, SQLite WAL)
