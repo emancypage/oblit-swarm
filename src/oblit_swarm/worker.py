@@ -70,6 +70,7 @@ class SwarmWorker:
 
         self.cache = ShardCache(self.state_dir / "shards", max_bytes=int(self.limits.disk_gb * (1024**3)))
         self.capabilities = detect_host_capabilities(self.state_dir)
+        self.capabilities.pop("hostname", None)
         self.state_file = self.state_dir / "worker-state.json"
         self._active_tracker: str | None = None
         self._tokenizer_loaded: bool = False
