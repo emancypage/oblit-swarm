@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import uuid
 from pathlib import Path
 
@@ -50,7 +51,9 @@ class BlobStore:
 
     def put_file(self, src_tmp: Path, digest: str) -> str:
         target = self._path(digest)
-        if not target.exists():
+        try:
+            os.utime(target)
+        except FileNotFoundError:
             target.parent.mkdir(parents=True, exist_ok=True)
             src_tmp.replace(target)
         else:

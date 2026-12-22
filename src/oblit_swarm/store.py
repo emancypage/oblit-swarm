@@ -22,12 +22,16 @@ RECEIPT_SIG_DOMAIN = "oblit.receipt.v1"
 class CoordinatorStore:
     """Authoritative SQLite WAL store for studies, DAG tasks, leases, and signed receipts."""
 
+    UNUSED_BLOB_SECONDS = 600.0
+    CLEANUP_INTERVAL_SECONDS = 60.0
+
     def __init__(self, data_dir: Path, *, stale_lease_seconds: float = 180.0) -> None:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.data_dir / "coordinator.sqlite"
         self.blobs = BlobStore(self.data_dir / "blobs")
         self.stale_lease_seconds = stale_lease_seconds
+        self._last_cleanup = 0.0
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -163,6 +167,20 @@ class CoordinatorStore:
             con.execute("COMMIT")
         return len(stale)
 
+    def delete_unused_blobs(self, now: float) -> None:
+        """Delete old files that no receipt names; task inputs always come from a receipt."""
+        paths = list(self.blobs.root.rglob("*"))
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            used = {r["output_digest"].removeprefix("sha256:") for r in con.execute("SELECT output_digest FROM receipts")}
+            for p in paths:
+                try:
+                    if p.name not in used and p.is_file() and p.stat().st_mtime < now - self.UNUSED_BLOB_SECONDS:
+                        p.unlink()
+                except OSError:
+                    continue
+            con.execute("COMMIT")
+
     def claim_next_task(
         self,
         *,
@@ -174,6 +192,9 @@ class CoordinatorStore:
         """Assign the best eligible pending/disputed task matching limits and shard locality."""
         now = time.time()
         self.reap_stale_leases(now)
+        if now - self._last_cleanup >= self.CLEANUP_INTERVAL_SECONDS:
+            self._last_cleanup = now
+            self.delete_unused_blobs(now)
         cached_set = set(cached_shards or [])
         study = self.get_study(study_id)
         require_distinct_host = study.spec.workflow.verification.require_distinct_host
@@ -345,11 +366,11 @@ class CoordinatorStore:
     ) -> dict[str, Any]:
         """Verify device-signed receipt, settle task if witness quorum agrees, and promote downstream tasks."""
         now = time.time()
-        if not self.blobs.exists(output_digest):
-            raise ValueError(f"output blob must be uploaded before submitting receipt: {output_digest}")
-
         with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
+            if not self.blobs.exists(output_digest):
+                con.execute("ROLLBACK")
+                raise ValueError(f"output blob must be uploaded before submitting receipt: {output_digest}")
             lease = con.execute("SELECT * FROM leases WHERE lease_id=?", (lease_id,)).fetchone()
             if lease is None:
                 con.execute("ROLLBACK")
