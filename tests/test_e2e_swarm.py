@@ -232,7 +232,7 @@ def test_full_two_host_tournament_restart_and_reload(tmp_path: Path) -> None:
             assert (out / shard.filename).read_bytes() == (participant / shard.filename).read_bytes()
 
         # A forged winner name must not steer the download to tasks outside this study's methods.
-        forged = httpx.put(f"{coord.url}/v1/blobs", content=json.dumps({"winner": "x/../../../y"}).encode()).json()["digest"]
+        forged = coord.app.state.store.blobs.put(json.dumps({"winner": "x/../../../y"}).encode())
         with coord.app.state.store._connect() as con:
             con.execute(
                 "UPDATE tasks SET canonical_blob_digest=? WHERE study_id=? AND task_id='tournament_select'",
