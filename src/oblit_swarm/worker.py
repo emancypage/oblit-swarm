@@ -15,6 +15,7 @@ import httpx
 from oblit_swarm.crypto import KeyPair
 from oblit_swarm.resources import ComputePacer, ResourceLimits, apply_runtime_limits, detect_host_capabilities
 from oblit_swarm.science import (
+    InvalidLogitsError,
     run_ablation_partition,
     run_ablation_summarize,
     run_bayesian_select,
@@ -490,6 +491,9 @@ class SwarmWorker:
                     continue
                 try:
                     res = self.run_once(client)
+                except InvalidLogitsError:
+                    # run_once released the lease. Reconnecting cannot repair the logits.
+                    raise
                 except Exception:
                     self._active_tracker = None
                     try:
