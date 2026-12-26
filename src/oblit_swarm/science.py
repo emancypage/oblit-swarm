@@ -917,6 +917,8 @@ def run_reload_verify(
     first, end = int(payload["first_layer"]), int(payload["end_layer"])
     prompts = payload["prompts"]
     is_terminal = end == study.spec.model.num_hidden_layers
+    if is_terminal and (reference_eval_blob is None or not prompts):
+        raise ValueError("terminal reload requires an evaluation reference and prompts")
     part = next(p for p in study.spec.model.partitions if p.first_layer == first and p.end_layer == end)
     local_exported = [export_dir / fn for fn in part.shards]
     overrides: dict[str, torch.Tensor] | None = None
@@ -964,20 +966,21 @@ def run_reload_verify(
         ref = load_st_bytes(reference_eval_blob)
         ver = study.spec.workflow.verification
         for k, val in out_tensors.items():
-            if k in ref:
-                a, b = val.to(torch.float32), ref[k].to(torch.float32)
-                diff = float((a - b).abs().max().item())
-                max_abs_diff = max(max_abs_diff, diff)
-                if not torch.allclose(a, b, rtol=ver.rtol, atol=ver.atol):
-                    af, bf = a.reshape(-1), b.reshape(-1)
-                    na, nb = float(af.norm().item()), float(bf.norm().item())
-                    diff_l2 = float((af - bf).norm().item())
-                    rms_diff = diff_l2 / max(math.sqrt(af.numel()), 1.0)
-                    rel_l2 = diff_l2 / max(na, nb, 1e-8)
-                    cos = float(torch.dot(af, bf).item()) / max(na * nb, 1e-12)
-                    min_cosine = min(min_cosine, cos)
-                    if cos < min(0.99, 1.0 - ver.rtol) or (rel_l2 > max(ver.rtol * 5.0, 0.10) and rms_diff > ver.atol):
-                        agreed = False
+            if k not in ref or ref[k].shape != val.shape:
+                raise ValueError(f"invalid evaluation reference logits: {k}")
+            a, b = val.to(torch.float32), ref[k].to(torch.float32)
+            diff = float((a - b).abs().max().item())
+            max_abs_diff = max(max_abs_diff, diff)
+            if not torch.allclose(a, b, rtol=ver.rtol, atol=ver.atol):
+                af, bf = a.reshape(-1), b.reshape(-1)
+                na, nb = float(af.norm().item()), float(bf.norm().item())
+                diff_l2 = float((af - bf).norm().item())
+                rms_diff = diff_l2 / max(math.sqrt(af.numel()), 1.0)
+                rel_l2 = diff_l2 / max(na, nb, 1e-8)
+                cos = float(torch.dot(af, bf).item()) / max(na * nb, 1e-12)
+                min_cosine = min(min_cosine, cos)
+                if cos < min(0.99, 1.0 - ver.rtol) or (rel_l2 > max(ver.rtol * 5.0, 0.10) and rms_diff > ver.atol):
+                    agreed = False
 
     gen_eval = None
     gen_tokens = int(study.spec.workflow.eval_generate_tokens)

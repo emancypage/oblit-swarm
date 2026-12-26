@@ -773,6 +773,8 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
             deps_list = [export_id]
             if part.index > 0:
                 deps_list.append(f"reload:p{part.index - 1}")
+            if wf.kind == "abliterate" and part.index == num_parts - 1:
+                deps_list.extend(ref_evals[wf.methods[0]][:1])
             tasks.append(
                 TaskSpec(
                     task_id=tid,

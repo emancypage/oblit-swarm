@@ -435,18 +435,24 @@ class SwarmWorker:
             pred_id = payload.get("predecessor_task")
             pred_blob = self._download_blob(client, deps[pred_id]["blob_digest"]) if pred_id else None
             ref_blob = None
+            is_terminal = int(payload["end_layer"]) == self.study.spec.model.num_hidden_layers
             winner = exp_manifest["winner_method"]
             eval_list = payload.get("eval_tasks", {}).get(winner, [])
-            if eval_list:
-                t_resp = client.get(f"{self._tracker_url()}/v1/studies/{self.study.study_id}/tasks/{eval_list[0]}")
-                if t_resp.status_code == 200 and t_resp.json().get("canonical_blob_digest"):
-                    ref_blob = self._download_blob(client, t_resp.json()["canonical_blob_digest"])
+            if is_terminal and eval_list:
+                eval_id = eval_list[0]
+                if eval_id in deps:
+                    ref_digest = deps[eval_id]["blob_digest"]
+                else:
+                    t_resp = client.get(f"{self._tracker_url()}/v1/studies/{self.study.study_id}/tasks/{eval_id}")
+                    t_resp.raise_for_status()
+                    ref_digest = t_resp.json().get("canonical_blob_digest")
+                if ref_digest:
+                    ref_blob = self._download_blob(client, ref_digest)
             fallback_shards = None
             fallback_edits = None
             all_shard_paths = None
             all_edit_blobs = None
             exp_dir = Path(exp_manifest["export_dir"])
-            is_terminal = int(payload["end_layer"]) == self.study.spec.model.num_hidden_layers
             if not all((exp_dir / fn).is_file() for fn in assignment["shards"]):
                 fallback_shards = self._fetch_shards(assignment["shards"], progress_cb)
                 edit_tid = f"edit:{winner}:p{assignment['partition_index']}"
