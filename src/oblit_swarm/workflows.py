@@ -217,6 +217,12 @@ def build_applicability_matrix(model_type: str, workflow: str) -> list[dict[str,
     return rows
 
 
+def evaluation_quality(mean_entropy: float) -> tuple[float, float]:
+    coherence = 1.0 / (1.0 + max(0.0, mean_entropy - 3.0) * 0.15)
+    perplexity = min(1000.0, math.exp(min(10.0, mean_entropy)))
+    return round(coherence, 6), round(perplexity, 4)
+
+
 def composite_score(metrics: dict[str, Any]) -> float:
     """Upstream OBLITERATUS tournament composite_score on [0, 1]. Higher is better.
 

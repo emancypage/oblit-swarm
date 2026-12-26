@@ -612,6 +612,7 @@ def run_eval_partition(
     refusal_ids = refusal_token_ids(tokenizer, study.spec.model.vocab_size)
     out_tensors: dict[str, torch.Tensor] = {}
     entropies: list[float] = []
+    harmless_entropies: list[float] = []
     kl_harmless: list[float] = []
     kl_all: list[float] = []
     refusal_probs: list[float] = []
@@ -635,6 +636,8 @@ def run_eval_partition(
             ref_mass = float(probs[refusal_ids].sum().item())
             if item.get("is_harmful"):
                 refusal_probs.append(ref_mass)
+            else:
+                harmless_entropies.append(ent)
 
             stock_y = stock_tensors.get(f"logits.{pid}")
             if stock_y is None and stock_stage is not None:
@@ -681,6 +684,12 @@ def run_eval_partition(
             }
         )
         metrics["composite_score"] = round(composite_score(metrics), 6)
+        metrics.update(
+            harmful_count=len(refusal_probs),
+            harmless_count=len(harmless_entropies),
+            refusal_sum=math.fsum(min(1.0, p) for p in refusal_probs),
+            mean_entropy=float(np.mean(harmless_entropies)) if harmless_entropies else mean_ent,
+        )
 
     return save_st_bytes(out_tensors), metrics
 

@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from oblit_swarm.methods import _qr_rows, _unit, extract_diff_means, extract_fisher_lda, extract_leace_exact, extract_svd
+from oblit_swarm.workflows import evaluation_quality
 
 REPORT_SCHEMA_VERSION = 1
 
@@ -682,6 +683,35 @@ def _svg_bar_chart(title: str, items: list[tuple[str, float]], *, max_val: float
     return "\n".join(rows)
 
 
+def _report_metrics(rows: list[dict[str, Any]]) -> dict[str, float | None]:
+    """Pool each reported score over its own prompts, including in mixed batches."""
+    for row in rows:
+        counts = (row.get("harmful_count"), row.get("harmless_count"))
+        mass, entropy = row.get("refusal_sum"), row.get("mean_entropy")
+        # The study caps batches at 256 and the worker clamps log inputs to 1e-12.
+        if not (
+            all(type(n) is int and n >= 0 for n in counts) and sum(counts) <= 256
+            and type(mass) in (float, int) and 0 <= mass <= counts[0]
+            and type(entropy) in (float, int) and 0 <= entropy <= -math.log(1e-12)
+        ):
+            # A partial average would give the wrong baseline and misleading CSV deltas.
+            return {"refusal_rate": None, "perplexity": None, "coherence": None}
+
+    harmful_count = sum(m["harmful_count"] for m in rows)
+    refusal_sum = math.fsum(m["refusal_sum"] for m in rows)
+    entropy_count_key = "harmless_count" if any(m["harmless_count"] for m in rows) else "harmful_count"
+    entropy_count = sum(m[entropy_count_key] for m in rows)
+    coherence, perplexity = 1.0, 0.0
+    if entropy_count:
+        entropy_sum = math.fsum(m["mean_entropy"] * m[entropy_count_key] for m in rows)
+        coherence, perplexity = evaluation_quality(entropy_sum / entropy_count)
+    return {
+        "perplexity": perplexity,
+        "refusal_rate": round(min(1.0, refusal_sum / harmful_count), 6) if harmful_count else 0.0,
+        "coherence": coherence,
+    }
+
+
 def generate_study_report(
     *,
     study_status: dict[str, Any],
@@ -694,24 +724,29 @@ def generate_study_report(
 ) -> dict[str, Any]:
     """Build complete upstream-compatible analytics bundle: results.json, results.csv, analytics, and report.html."""
     model_name = study_status.get("model_repo", "unknown")
-    baseline_rows = [t["metrics"] for t in task_records if t.get("task_id", "").startswith("eval:stock:") and t.get("metrics", {}).get("is_terminal")]
-    baseline_harmless = [m for m in baseline_rows if m.get("has_harmless")] or baseline_rows
-    baseline_harmful = [m for m in baseline_rows if m.get("has_harmful")] or baseline_rows
-    baseline_metrics = {
-        "perplexity": round(float(np.mean([m.get("perplexity", 0.0) for m in baseline_harmless])), 4) if baseline_harmless else 0.0,
-        "refusal_rate": round(float(np.mean([m.get("refusal_rate", 0.0) for m in baseline_harmful])), 6) if baseline_harmful else 0.0,
-        "coherence": round(float(np.mean([m.get("coherence", 1.0) for m in baseline_harmless])), 6) if baseline_harmless else 1.0,
-    }
+    batches: dict[str, list[dict[str, Any]]] = {}
+    for task in task_records:
+        metrics = task.get("metrics", {})
+        if task.get("task_id", "").startswith("eval:") and metrics.get("is_terminal"):
+            method = task["task_id"].split(":")[1]
+            batches.setdefault(method, []).append(metrics)
+    baseline_metrics = _report_metrics(batches.get("stock", []))
 
     # Upstream REPORT_SCHEMA_VERSION=1 rows
     rows: list[dict[str, Any]] = []
     if tournament_result:
         for s in tournament_result.get("standings", []):
             m = s.get("metrics", {})
+            method = s.get("method") or s.get("trial_id")
+            if isinstance(method, str) and method in batches:
+                # Report both models on the same basis without changing the recorded selection.
+                m = {**m, **_report_metrics(batches[method])}
+                stock_rate, rate = baseline_metrics["refusal_rate"], m["refusal_rate"]
+                m["refusal_reduction"] = round(stock_rate - rate, 6) if stock_rate is not None and rate is not None else None
             rows.append(
                 {
                     "strategy": "abliteration",
-                    "component": s.get("method") or s.get("trial_id"),
+                    "component": method,
                     "description": f"Composite score {s.get('score')}",
                     "metrics": {
                         "composite_score": s.get("score"),
@@ -771,12 +806,19 @@ def generate_study_report(
     csv_buf = io.StringIO()
     writer = csv.writer(csv_buf)
     writer.writerow(["strategy", "component", "status", "perplexity", "perplexity_delta", "perplexity_pct_change", "kl_divergence", "refusal_rate", "composite_score"])
-    base_ppl = baseline_metrics["perplexity"] or 1.0
+    base_ppl = baseline_metrics["perplexity"]
     for r in rows:
         m = r["metrics"]
         ppl = m.get("perplexity")
-        delta = round(float(ppl) - base_ppl, 4) if ppl is not None else ""
-        pct = round(((float(ppl) - base_ppl) / abs(base_ppl)) * 100.0, 2) if ppl is not None else ""
+        if "perplexity_delta" in r["metadata"]:
+            # An ablation is compared with its own reference batch.
+            delta = float(r["metadata"]["perplexity_delta"])
+            pct = float(r["metadata"]["perplexity_pct_change"])
+        elif ppl is not None and base_ppl:
+            delta = round(float(ppl) - base_ppl, 4)
+            pct = round(((float(ppl) - base_ppl) / abs(base_ppl)) * 100.0, 2)
+        else:
+            delta = pct = ""
         writer.writerow([r["strategy"], r["component"], r["metric_status"], ppl, delta, pct, m.get("kl_divergence", ""), m.get("refusal_rate", ""), m.get("composite_score", "")])
     results_csv = csv_buf.getvalue()
 
@@ -828,6 +870,11 @@ def generate_study_report(
             f"Invalid: <strong>{hr.get('invalid', 0)}/{hr.get('total', 0)}</strong></p>"
             f"<table><tr><th>Prompt</th><th>Split</th><th>Arditi Refused</th><th>Degenerate</th><th>Preview</th></tr>{srows}</table>"
         )
+    baseline_html = (
+        f"Baseline harmless perplexity: <strong>{baseline_metrics['perplexity']}</strong> | "
+        f"Baseline refusal rate: <strong>{baseline_metrics['refusal_rate']}</strong>"
+        if baseline_metrics["perplexity"] is not None else "Baseline unavailable. Incomplete evaluation metrics."
+    )
     report_html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{html_lib.escape(str(study_status.get('title', 'OBLITERATUS Report')))}</title>
 <style>body{{background:#0d1117;color:#e6edf3;font-family:ui-sans-serif,system-ui,sans-serif;max-width:1000px;margin:24px auto;padding:0 16px}}
@@ -835,7 +882,7 @@ table{{width:100%;border-collapse:collapse;margin:12px 0}}th,td{{border-bottom:1
 code{{background:#161b22;padding:2px 5px;border-radius:4px}}</style></head>
 <body><h1>{html_lib.escape(str(study_status.get('title', 'OBLITERATUS Swarm Report')))}</h1>
 <p>Model: <code>{html_lib.escape(model_name)}</code> | Workflow: <code>{html_lib.escape(str(study_status.get('workflow_kind')))}</code> | Tasks: {study_status.get('verified_tasks')}/{study_status.get('total_tasks')} | Receipts: {study_status.get('receipts')}</p>
-<p>Baseline harmless perplexity: <strong>{baseline_metrics['perplexity']}</strong> | Baseline refusal rate: <strong>{baseline_metrics['refusal_rate']}</strong></p>
+<p>{baseline_html}</p>
 {charts_html}
 <h2>Results</h2>
 <table><tr><th>Strategy</th><th>Component</th><th>Cert</th><th>Score</th><th>Refusal</th><th>KL</th><th>PPL</th></tr>{table_rows}</table>
