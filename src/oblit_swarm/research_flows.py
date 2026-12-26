@@ -694,9 +694,17 @@ def generate_study_report(
 ) -> dict[str, Any]:
     """Build complete upstream-compatible analytics bundle: results.json, results.csv, analytics, and report.html."""
     model_name = study_status.get("model_repo", "unknown")
-    baseline_rows = [t["metrics"] for t in task_records if t.get("task_id", "").startswith("eval:stock:") and t.get("metrics", {}).get("is_terminal")]
+    stock_tasks = [
+        task
+        for task in task_records
+        if task.get("task_id", "").startswith("eval:stock:") and task.get("metrics", {}).get("is_terminal")
+    ]
+    baseline_rows = [task["metrics"] for task in stock_tasks]
     baseline_harmless = [m for m in baseline_rows if m.get("has_harmless")] or baseline_rows
     baseline_harmful = [m for m in baseline_rows if m.get("has_harmful")] or baseline_rows
+    ablation_ref = next((t.get("stock_eval_task") for t in task_records if t.get("stage") == "ablation_summarize"), None)
+    if ablation_ref is not None:
+        baseline_harmless = [task["metrics"] for task in stock_tasks if task["task_id"] == ablation_ref]
     baseline_metrics = {
         "perplexity": round(float(np.mean([m.get("perplexity", 0.0) for m in baseline_harmless])), 4) if baseline_harmless else 0.0,
         "refusal_rate": round(float(np.mean([m.get("refusal_rate", 0.0) for m in baseline_harmful])), 6) if baseline_harmful else 0.0,

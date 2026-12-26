@@ -50,6 +50,8 @@ def _add_stock_eval_chain(
     study: OblitStudy,
     eval_prompts: list[dict[str, Any]],
     tasks: list[TaskSpec],
+    *,
+    start_batch: int = 0,
 ) -> dict[int, str]:
     model = study.spec.model
     wf = study.spec.workflow
@@ -58,8 +60,9 @@ def _add_stock_eval_chain(
     batch_size = wf.prompt_batch_size
     num_eval_batches = max(1, math.ceil(len(eval_prompts) / batch_size))
     stock_terminal_ids: dict[int, str] = {}
-    for b in range(num_eval_batches):
-        b_prompts = eval_prompts[b * batch_size : (b + 1) * batch_size]
+    for batch in range(num_eval_batches):
+        b = start_batch + batch
+        b_prompts = eval_prompts[batch * batch_size : (batch + 1) * batch_size]
         for part in partitions:
             tid = f"eval:stock:b{b}:p{part.index}"
             deps_list = [f"eval:stock:b{b}:p{part.index - 1}"] if part.index > 0 else []
@@ -205,10 +208,19 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
     # ------------------------------------------------------------------
     if wf.kind == "study_preset":
         stock_terminal_ids = _add_stock_eval_chain(study, eval_prompts, tasks)
-        # Use harmless eval batch (or first eval batch) for perplexity/KL sensitivity measurement.
-        harmless_batch = [p for p in eval_prompts if not p["is_harmful"]][:batch_size] or eval_prompts[:batch_size]
-        stock_ref_batch = 1 if (1 in stock_terminal_ids and any(not p["is_harmful"] for p in eval_prompts[batch_size : 2 * batch_size])) else 0
-        stock_ref_tid = stock_terminal_ids[stock_ref_batch]
+        ablation_prompts = [p for p in eval_prompts if not p["is_harmful"]][:batch_size] or eval_prompts[:batch_size]
+        stock_ref_tid = next(
+            (
+                task.task_id
+                for task in tasks
+                if task.partition_index == num_parts - 1 and task.payload["prompts"] == ablation_prompts
+            ),
+            None,
+        )
+        if stock_ref_tid is None:
+            batch = len(stock_terminal_ids)
+            stock_ref_tid = _add_stock_eval_chain(study, ablation_prompts, tasks, start_batch=batch)[batch]
+
         strategies = list(wf.strategies) or list(STUDY_PRESETS.get(wf.preset or "quick", STUDY_PRESETS["quick"])["strategies"])
         num_heads = int(model.config_json.get("num_attention_heads", 8))
         ab_specs = enumerate_ablation_specs(
@@ -244,7 +256,7 @@ def build_task_dag(study: OblitStudy) -> list[TaskSpec]:
                             "ablation_spec": spec,
                             "first_layer": part.first_layer,
                             "end_layer": part.end_layer,
-                            "prompts": harmless_batch,
+                            "prompts": ablation_prompts,
                             "stock_eval_task": stock_ref_tid if part.index == num_parts - 1 else None,
                             "predecessor_task": f"ablate:{comp}:p{part.index - 1}" if part.index > 0 else None,
                         },

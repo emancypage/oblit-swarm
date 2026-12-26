@@ -627,7 +627,7 @@ class CoordinatorStore:
         export_manifest = None
         ablation_summary = None
         concept_summary = None
-        for rec in task_records:
+        for row, rec in zip(rows, task_records, strict=True):
             dig = rec["canonical_blob_digest"]
             if rec["stage"] == "distill":
                 distill_meta[rec["method"] or rec["task_id"]] = rec["metrics"]
@@ -637,8 +637,10 @@ class CoordinatorStore:
                 tournament_result = json.loads(self.blobs.get(dig).decode("utf-8"))
             elif rec["stage"] == "export" and dig and self.blobs.exists(dig):
                 export_manifest = json.loads(self.blobs.get(dig).decode("utf-8"))
-            elif rec["stage"] == "ablation_summarize" and dig and self.blobs.exists(dig):
-                ablation_summary = json.loads(self.blobs.get(dig).decode("utf-8")).get("components", [])
+            elif rec["stage"] == "ablation_summarize":
+                rec["stock_eval_task"] = json.loads(row["payload_json"])["stock_eval_task"]
+                if dig and self.blobs.exists(dig):
+                    ablation_summary = json.loads(self.blobs.get(dig).decode("utf-8")).get("components", [])
 
         return generate_study_report(
             study_status=status,

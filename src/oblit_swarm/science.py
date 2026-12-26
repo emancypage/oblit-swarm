@@ -517,6 +517,7 @@ def run_ablation_partition(
         device=device,
         pacer=pacer,
         direct_overrides=overrides,
+        require_stock_logits=is_terminal,
     )
     metrics["ablation_strategy"] = spec["strategy"]
     metrics["ablation_component"] = spec["component"]
@@ -573,6 +574,7 @@ def run_eval_partition(
     device: str = "cpu",
     pacer: ComputePacer | None = None,
     direct_overrides: dict[str, torch.Tensor] | None = None,
+    require_stock_logits: bool = False,
 ) -> tuple[bytes, dict[str, Any]]:
     """Run partitioned evaluation on an edited (or stock/ablated) slice; terminal computes real metrics."""
     first, end = int(payload["first_layer"]), int(payload["end_layer"])
@@ -580,6 +582,10 @@ def run_eval_partition(
     is_terminal = end == study.spec.model.num_hidden_layers
     prev_tensors = load_st_bytes(predecessor_blob) if predecessor_blob else {}
     stock_tensors = load_st_bytes(stock_logits_blob) if stock_logits_blob else {}
+    if require_stock_logits:
+        missing = [item["id"] for item in prompts if f"logits.{item['id']}" not in stock_tensors]
+        if missing:
+            raise ValueError(f"Missing stock logits for prompts: {', '.join(missing)}")
     overrides: dict[str, torch.Tensor] = dict(direct_overrides or {})
     if edit_blob:
         raw_edits = load_st_bytes(edit_blob)

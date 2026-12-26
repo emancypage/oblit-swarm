@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import threading
 from pathlib import Path
@@ -210,7 +211,7 @@ def test_e2e_ablation_study_preset_and_report(tmp_path: Path) -> None:
             embedding_chunk_size=32,
             n_prompts=8,
             eval_split=4,
-            prompt_batch_size=4,
+            prompt_batch_size=2,
             witness_count=1,
         )
         study = sign_study(spec, RoutingBlock(trackers=[coord.url], mirrors=[f"{coord.url}/v1/mirror"]), KeyPair.generate())
@@ -235,7 +236,15 @@ def test_e2e_ablation_study_preset_and_report(tmp_path: Path) -> None:
         assert len(rep["results_json"]["ablation_summary"]) == 6
         seen_strats = {r["strategy"] for r in rep["results_json"]["ablation_summary"]}
         assert seen_strats == {"layer_removal", "head_pruning", "ffn_ablation", "embedding_ablation"}
-        assert "perplexity_pct_change" in rep["results_csv"]
+        baseline = rep["results_json"]["baseline_metrics"]
+        reference = httpx.get(f"{coord.url}/v1/studies/{study.study_id}/tasks/eval:stock:b2:p1").json()
+        assert baseline["perplexity"] == reference["metrics"]["perplexity"]
+        assert baseline["refusal_rate"] > 0
+        assert f"perplexity: <strong>{baseline['perplexity']}</strong>" in rep["report_html"]
+        rows = list(csv.DictReader(rep["results_csv"].splitlines()))
+        for row, item in zip(rows, rep["results_json"]["ablation_summary"], strict=True):
+            assert float(row["perplexity_delta"]) == item["perplexity_delta"]
+            assert float(row["perplexity_pct_change"]) == item["perplexity_pct_change"]
         assert "<svg" in rep["report_html"]
         assert httpx.get(f"{coord.url}/v1/studies/{study.study_id}/report.html").status_code == 200
         assert httpx.get(f"{coord.url}/v1/studies/{study.study_id}/report.csv").status_code == 200
