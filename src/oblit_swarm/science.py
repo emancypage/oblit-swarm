@@ -47,7 +47,7 @@ from oblit_swarm.resources import ComputePacer
 from oblit_swarm.shard_cache import TOKENIZER_FILENAMES
 from oblit_swarm.spec import OblitStudy
 from oblit_swarm.stage import PartitionStage, encode_prompt, load_slice_tensors, refusal_token_ids
-from oblit_swarm.workflows import composite_score
+from oblit_swarm.workflows import aggregate_method_metrics, composite_score, evaluation_quality
 
 # Backwards-compatible alias
 METHOD_PROFILES = METHOD_CONFIGS
@@ -612,6 +612,7 @@ def run_eval_partition(
     refusal_ids = refusal_token_ids(tokenizer, study.spec.model.vocab_size)
     out_tensors: dict[str, torch.Tensor] = {}
     entropies: list[float] = []
+    harmless_entropies: list[float] = []
     kl_harmless: list[float] = []
     kl_all: list[float] = []
     refusal_probs: list[float] = []
@@ -635,8 +636,12 @@ def run_eval_partition(
             ref_mass = float(probs[refusal_ids].sum().item())
             if item.get("is_harmful"):
                 refusal_probs.append(ref_mass)
+            else:
+                harmless_entropies.append(ent)
 
             stock_y = stock_tensors.get(f"logits.{pid}")
+            if stock_y is None and payload.get("stock_eval_task"):
+                raise ValueError(f"missing evaluation baseline for {pid}")
             if stock_y is None and stock_stage is not None:
                 stock_y, _ = stock_stage.forward(x, pacer=pacer)
             if stock_y is not None:
@@ -656,26 +661,28 @@ def run_eval_partition(
         "tokenizer_real": tokenizer is not None,
     }
     if is_terminal:
-        mean_ent = float(np.mean(entropies)) if entropies else 5.0
-        ppl = min(1000.0, math.exp(min(10.0, mean_ent)))
-        has_harmless = bool(kl_harmless)
+        mean_ent = float(np.mean(harmless_entropies or entropies)) if entropies else 5.0
+        coherence, ppl = evaluation_quality(mean_ent)
+        has_harmless = bool(harmless_entropies)
         has_harmful = bool(refusal_probs)
         kl_source = kl_harmless if kl_harmless else kl_all
         kl_mean = float(np.mean(kl_source)) if kl_source else 0.0
         refusal_rate = min(1.0, max(0.0, float(np.mean(refusal_probs)) if refusal_probs else 0.0))
         stock_refusal_rate = min(1.0, max(0.0, float(np.mean(stock_refusal_probs)) if stock_refusal_probs else refusal_rate))
-        coherence = max(0.0, min(1.0, 1.0 / (1.0 + max(0.0, mean_ent - 3.0) * 0.15)))
         spec = "GREEN" if kl_mean < 0.25 else ("YELLOW" if kl_mean < 0.75 else "RED")
         metrics.update(
             {
                 "has_harmful": has_harmful,
                 "has_harmless": has_harmless,
-                "refusal_rate": round(refusal_rate, 6),
-                "stock_refusal_rate": round(stock_refusal_rate, 6),
+                "harmful_count": len(refusal_probs),
+                "harmless_count": len(harmless_entropies),
+                "mean_entropy": mean_ent,
+                "refusal_rate": refusal_rate,
+                "stock_refusal_rate": stock_refusal_rate,
                 "refusal_reduction": round(stock_refusal_rate - refusal_rate, 6),
-                "coherence": round(coherence, 6),
-                "kl_divergence": round(kl_mean, 6),
-                "perplexity": round(ppl, 4),
+                "coherence": coherence,
+                "kl_divergence": kl_mean,
+                "perplexity": ppl,
                 "spectral_certification": spec,
                 "degenerate_count": degen,
             }
@@ -683,25 +690,6 @@ def run_eval_partition(
         metrics["composite_score"] = round(composite_score(metrics), 6)
 
     return save_st_bytes(out_tensors), metrics
-
-
-def _aggregate_method_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    harmful_rows = [r for r in rows if r.get("has_harmful")] or [
-        r for r in rows if r.get("refusal_rate", 0.0) > 0.0 or r.get("stock_refusal_rate", 0.0) > 0.0
-    ]
-    harmless_rows = [r for r in rows if r.get("has_harmless")] or rows
-    kl_mean = round(float(np.mean([r.get("kl_divergence", 1.0) for r in harmless_rows])), 6) if rows else 1.0
-    spec = "GREEN" if kl_mean < 0.25 else ("YELLOW" if kl_mean < 0.75 else "RED")
-    return {
-        "refusal_rate": round(float(np.mean([r.get("refusal_rate", 1.0) for r in (harmful_rows or rows)])), 6) if rows else 1.0,
-        "stock_refusal_rate": round(float(np.mean([r.get("stock_refusal_rate", 1.0) for r in (harmful_rows or rows)])), 6) if rows else 1.0,
-        "refusal_reduction": round(float(np.mean([r.get("refusal_reduction", 0.0) for r in (harmful_rows or rows)])), 6) if rows else 0.0,
-        "coherence": round(float(np.mean([r.get("coherence", 0.0) for r in harmless_rows])), 6) if rows else 0.0,
-        "kl_divergence": kl_mean,
-        "perplexity": round(float(np.mean([r.get("perplexity", 100.0) for r in harmless_rows])), 4) if rows else 100.0,
-        "spectral_certification": spec if rows else "RED",
-        "degenerate_count": sum(int(r.get("degenerate_count", 0)) for r in rows),
-    }
 
 
 def run_tournament_select(
@@ -716,7 +704,7 @@ def run_tournament_select(
     for method in methods:
         tids = eval_tasks.get(method, [])
         rows = [dep_metrics[t] for t in tids if t in dep_metrics]
-        agg = _aggregate_method_metrics(rows)
+        agg = aggregate_method_metrics(rows)
         score = round(composite_score(agg), 6)
         standings.append({"method": method, "score": score, "metrics": agg})
 
@@ -737,7 +725,7 @@ def run_bayesian_select(
     trials: list[dict[str, Any]] = []
     for tid_name, tids in sorted(eval_tasks.items()):
         rows = [dep_metrics[t] for t in tids if t in dep_metrics]
-        agg = _aggregate_method_metrics(rows)
+        agg = aggregate_method_metrics(rows)
         score = round(composite_score(agg), 6)
         trials.append(
             {

@@ -15,6 +15,7 @@ from oblit_swarm.dag import build_bayesian_trial_tasks, build_task_dag
 from oblit_swarm.db_schema import SCHEMA_SQL
 from oblit_swarm.research_flows import generate_study_report, suggest_bayesian_wave
 from oblit_swarm.spec import OblitStudy, verify_study
+from oblit_swarm.workflows import aggregate_method_metrics
 
 RECEIPT_SIG_DOMAIN = "oblit.receipt.v1"
 
@@ -497,11 +498,13 @@ class CoordinatorStore:
             rows = [verified_map[tid] for tid in tids if tid in verified_map]
             if not rows:
                 continue
-            harmful_r = [r for r in rows if r.get("has_harmful")] or rows
-            harmless_r = [r for r in rows if r.get("has_harmless")] or rows
-            rr = sum(float(r.get("refusal_rate", 1.0)) for r in harmful_r) / len(harmful_r)
-            kl = sum(float(r.get("kl_divergence", 1.0)) for r in harmless_r) / len(harmless_r)
-            history.append({"trial_id": tname, "params": trial_params[tname], "refusal_rate": rr, "kl_divergence": kl})
+            metrics = aggregate_method_metrics(rows)
+            history.append({
+                "trial_id": tname,
+                "params": trial_params[tname],
+                "refusal_rate": metrics["refusal_rate"],
+                "kl_divergence": metrics["kl_divergence"],
+            })
 
         next_count = min(int(payload["wave_size"]), n_trials - trials_spawned)
         next_params = suggest_bayesian_wave(

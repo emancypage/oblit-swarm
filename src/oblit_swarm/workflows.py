@@ -217,6 +217,38 @@ def build_applicability_matrix(model_type: str, workflow: str) -> list[dict[str,
     return rows
 
 
+def evaluation_quality(mean_entropy: float) -> tuple[float, float]:
+    coherence = 1.0 / (1.0 + max(0.0, mean_entropy - 3.0) * 0.15)
+    perplexity = min(1000.0, math.exp(min(10.0, mean_entropy)))
+    return round(coherence, 6), round(perplexity, 4)
+
+
+def aggregate_method_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pool evaluation batches before scoring a method or a Bayesian trial."""
+
+    def mean(metric: str, count: str, default: float) -> float:
+        total = sum(row[count] for row in rows)
+        if not total:
+            return default
+        return math.fsum(row[metric] * row[count] for row in rows) / total
+
+    refusal = mean("refusal_rate", "harmful_count", 0.0 if rows else 1.0)
+    stock = mean("stock_refusal_rate", "harmful_count", refusal)
+    quality_count = "harmless_count" if any(r["harmless_count"] for r in rows) else "harmful_count"
+    kl = round(mean("kl_divergence", quality_count, 1.0), 6)
+    coherence, perplexity = evaluation_quality(mean("mean_entropy", quality_count, 5.0))
+    return {
+        "refusal_rate": round(refusal, 6),
+        "stock_refusal_rate": round(stock, 6),
+        "refusal_reduction": round(stock - refusal, 6),
+        "coherence": coherence if rows else 0.0,
+        "kl_divergence": kl,
+        "perplexity": perplexity if rows else 100.0,
+        "spectral_certification": "GREEN" if kl < 0.25 else ("YELLOW" if kl < 0.75 else "RED"),
+        "degenerate_count": sum(int(r.get("degenerate_count", 0)) for r in rows),
+    }
+
+
 def composite_score(metrics: dict[str, Any]) -> float:
     """Upstream OBLITERATUS tournament composite_score on [0, 1]. Higher is better.
 

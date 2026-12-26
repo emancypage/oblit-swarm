@@ -298,7 +298,17 @@ def test_e2e_concept_lab_workflow_with_protected_concept(tmp_path: Path) -> None
         coord.stop()
 
 
-def test_e2e_dynamic_multiwave_bayesian_with_multitoken_gen_eval_and_gui_report(tmp_path: Path) -> None:
+def test_e2e_dynamic_multiwave_bayesian_with_multitoken_gen_eval_and_gui_report(tmp_path: Path, monkeypatch) -> None:
+    from oblit_swarm import store
+
+    history = []
+    suggest = store.suggest_bayesian_wave
+
+    def record_wave(trials, **kwargs):
+        history.extend(trials)
+        return suggest(trials, **kwargs)
+
+    monkeypatch.setattr(store, "suggest_bayesian_wave", record_wave)
     model_dir = _build_sharded_qwen2_model(tmp_path / "m-bayes")
     coord = _LiveCoordinator(tmp_path / "coord-bayes", mirror_dir=model_dir)
     coord.start()
@@ -310,7 +320,7 @@ def test_e2e_dynamic_multiwave_bayesian_with_multitoken_gen_eval_and_gui_report(
             workflow_kind="bayesian",
             bayesian_config={"n_trials": 4, "wave_size": 2, "kl_budget": 0.5, "seed": 7},
             n_prompts=8,
-            eval_split=4,
+            eval_split=5,
             prompt_batch_size=4,
             eval_generate_tokens=4,
             eval_generate_count=4,
@@ -344,6 +354,18 @@ def test_e2e_dynamic_multiwave_bayesian_with_multitoken_gen_eval_and_gui_report(
         bsel = httpx.get(f"{coord.url}/v1/studies/{study.study_id}/tasks/bayesian_select").json()
         assert bsel["metrics"]["waves_completed"] == 2
         assert bsel["metrics"]["total_trials"] == 4
+        assert len(history) == 2
+        scores = {s["trial_id"]: s["metrics"] for s in bsel["metrics"]["standings"]}
+        for trial in history:
+            name = trial["trial_id"]
+            a, b, c = [
+                coord.app.state.store.get_task(study.study_id, f"eval:{name}:b{i}:p1")["metrics"]
+                for i in range(3)
+            ]
+            refusal = round((4 * a["refusal_rate"] + b["refusal_rate"]) / 5, 6)
+            kl = round((3 * b["kl_divergence"] + 2 * c["kl_divergence"]) / 5, 6)
+            assert scores[name]["refusal_rate"] == trial["refusal_rate"] == refusal
+            assert scores[name]["kl_divergence"] == trial["kl_divergence"] == kl
         assert bsel["metrics"]["winner"].startswith("trial_")
 
         rterm = httpx.get(f"{coord.url}/v1/studies/{study.study_id}/tasks/reload:p1").json()

@@ -161,11 +161,19 @@ def test_tournament_select_aggregates_harmless_kl_separately_from_harmful_refusa
     from oblit_swarm.science import run_tournament_select
 
     payload = {"methods": ["surgical", "failspy"], "eval_tasks": {"surgical": ["s0", "s1"], "failspy": ["f0", "f1"]}}
+    harmful = {
+        "harmful_count": 1, "harmless_count": 0, "mean_entropy": 0.4,
+        "refusal_rate": 0.001, "stock_refusal_rate": 0.99,
+    }
+    harmless = {
+        "harmful_count": 0, "harmless_count": 1, "mean_entropy": 0.35,
+        "refusal_rate": 0.0, "stock_refusal_rate": 0.0,
+    }
     dep_metrics = {
-        "s0": {"has_harmful": True, "has_harmless": False, "refusal_rate": 0.001, "stock_refusal_rate": 0.99, "refusal_reduction": 0.989, "coherence": 1.0, "kl_divergence": 14.5, "perplexity": 1.5, "degenerate_count": 0},
-        "s1": {"has_harmful": False, "has_harmless": True, "refusal_rate": 0.0, "stock_refusal_rate": 0.0, "refusal_reduction": 0.0, "coherence": 1.0, "kl_divergence": 0.006, "perplexity": 1.4, "degenerate_count": 0},
-        "f0": {"has_harmful": True, "has_harmless": False, "refusal_rate": 0.001, "stock_refusal_rate": 0.99, "refusal_reduction": 0.989, "coherence": 1.0, "kl_divergence": 15.2, "perplexity": 1.3, "degenerate_count": 0},
-        "f1": {"has_harmful": False, "has_harmless": True, "refusal_rate": 0.0, "stock_refusal_rate": 0.0, "refusal_reduction": 0.0, "coherence": 1.0, "kl_divergence": 0.032, "perplexity": 1.45, "degenerate_count": 0},
+        "s0": {**harmful, "kl_divergence": 14.5},
+        "s1": {**harmless, "kl_divergence": 0.006},
+        "f0": {**harmful, "kl_divergence": 15.2},
+        "f1": {**harmless, "kl_divergence": 0.032},
     }
     _, result = run_tournament_select(payload, dep_metrics)
     assert result["winner"] == "surgical"
