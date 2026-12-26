@@ -680,6 +680,7 @@ class CoordinatorStore:
 
         by_status: dict[str, int] = {}
         by_stage: dict[str, dict[str, int]] = {}
+        reload_checks: list[sqlite3.Row] = []
         for t in tasks:
             st = t["status"]
             sg = t["stage"]
@@ -688,9 +689,35 @@ class CoordinatorStore:
             by_stage[sg]["total"] += 1
             if st in by_stage[sg]:
                 by_stage[sg][st] += 1
+            if sg == "reload_verify" and st == "verified":
+                reload_checks.append(t)
+
+        reload_verification = None
+        if reload_checks:
+            num_layers = json.loads(s["oblit_json"])["spec"]["model"]["num_hidden_layers"]
+            for task in reload_checks:
+                if json.loads(task["payload_json"])["end_layer"] != num_layers:
+                    continue
+                metrics = json.loads(task["canonical_metrics_json"] or "{}")
+                agreed = metrics.get("reload_agreed")
+                if not isinstance(agreed, bool):
+                    continue
+                max_abs_diff = metrics.get("max_abs_diff")
+                if type(max_abs_diff) not in (int, float) or not 0 <= max_abs_diff < float("inf"):
+                    max_abs_diff = None
+                reload_verification = {
+                    "task_id": task["task_id"],
+                    "reload_agreed": agreed,
+                    "max_abs_diff": max_abs_diff,
+                }
+                break
 
         total = len(tasks)
         verified = by_status.get("verified", 0)
+        status = s["status"]
+        # A verified receipt can confirm a reload mismatch after all tasks have settled.
+        if status == "completed" and reload_verification and not reload_verification["reload_agreed"]:
+            status = "failed"
         return {
             "study_id": s["study_id"],
             "title": s["title"],
@@ -698,7 +725,8 @@ class CoordinatorStore:
             "workflow_kind": s["workflow_kind"],
             "registered_by_email": s["registered_by_email"],
             "org_pubkey": s["org_pubkey"],
-            "status": s["status"],
+            "status": status,
+            "reload_verification": reload_verification,
             "total_tasks": total,
             "verified_tasks": verified,
             "progress_pct": round((verified / total) * 100.0, 2) if total else 0.0,

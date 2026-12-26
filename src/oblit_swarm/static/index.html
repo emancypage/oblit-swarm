@@ -321,6 +321,9 @@ async function refresh() {
       `<p>Study status: <strong>${r.status}</strong> (${r.verified_tasks}/${r.total_tasks} tasks, ${r.progress_pct}%, ${r.receipts} signed receipts)</p>` +
       `<table><tr><th>Stage</th><th>Verified</th><th>Running</th><th>Pending</th><th>Blocked</th></tr>${rows}</table>`;
   }
+  if (r?.reload_verification?.reload_agreed === false) {
+    document.getElementById('stageTable').insertAdjacentHTML('beforeend', '<p class="pill err">Reload verification failed.</p>');
+  }
   const rr = st.remote_results;
   if (rr) {
     let html = `<div style="display:flex; gap:8px; margin-bottom:10px;"><a class="btn" href="/api/report.html" target="_blank">Open Full HTML Analytics Report</a><a class="btn" href="/api/report.csv" download="results.csv">Download CSV</a></div>`;

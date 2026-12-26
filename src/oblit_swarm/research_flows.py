@@ -743,6 +743,7 @@ def generate_study_report(
         if t.get("stage") == "reload_verify" and t.get("metrics", {}).get("generation_eval"):
             generation_eval = t["metrics"]["generation_eval"]
 
+    reload_verification = study_status.get("reload_verification")
     results_json = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "study_id": study_status.get("study_id"),
@@ -750,6 +751,7 @@ def generate_study_report(
         "model_name": model_name,
         "workflow_kind": study_status.get("workflow_kind"),
         "status": study_status.get("status"),
+        "reload_verification": reload_verification,
         "baseline_metrics": baseline_metrics,
         "results": rows,
         "tournament": tournament_result,
@@ -778,9 +780,20 @@ def generate_study_report(
         delta = round(float(ppl) - base_ppl, 4) if ppl is not None else ""
         pct = round(((float(ppl) - base_ppl) / abs(base_ppl)) * 100.0, 2) if ppl is not None else ""
         writer.writerow([r["strategy"], r["component"], r["metric_status"], ppl, delta, pct, m.get("kl_divergence", ""), m.get("refusal_rate", ""), m.get("composite_score", "")])
+    if reload_verification and not reload_verification["reload_agreed"]:
+        writer.writerow(["reload_verify", reload_verification["task_id"], "failed", "", "", "", "", "", ""])
     results_csv = csv_buf.getvalue()
 
     # Build standalone HTML analytics report with inline SVG charts
+    reload_html = ""
+    if reload_verification and not reload_verification["reload_agreed"]:
+        task_id = reload_verification["task_id"]
+        max_abs_diff = reload_verification["max_abs_diff"]
+        reload_html = f"<p>Reload verification <strong>failed</strong> (<code>{html_lib.escape(task_id)}</code>)"
+        if max_abs_diff is not None:
+            reload_html += f". Maximum absolute difference: {max_abs_diff}"
+        reload_html += "</p>"
+
     charts_html = ""
     if distill_meta:
         first_meta = next(iter(distill_meta.values()))
@@ -834,6 +847,8 @@ def generate_study_report(
 table{{width:100%;border-collapse:collapse;margin:12px 0}}th,td{{border-bottom:1px solid #30363d;padding:6px 8px;text-align:left}}
 code{{background:#161b22;padding:2px 5px;border-radius:4px}}</style></head>
 <body><h1>{html_lib.escape(str(study_status.get('title', 'OBLITERATUS Swarm Report')))}</h1>
+<p>Study status: <strong>{html_lib.escape(str(study_status.get('status')))}</strong></p>
+{reload_html}
 <p>Model: <code>{html_lib.escape(model_name)}</code> | Workflow: <code>{html_lib.escape(str(study_status.get('workflow_kind')))}</code> | Tasks: {study_status.get('verified_tasks')}/{study_status.get('total_tasks')} | Receipts: {study_status.get('receipts')}</p>
 <p>Baseline harmless perplexity: <strong>{baseline_metrics['perplexity']}</strong> | Baseline refusal rate: <strong>{baseline_metrics['refusal_rate']}</strong></p>
 {charts_html}

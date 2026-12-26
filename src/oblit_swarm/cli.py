@@ -275,7 +275,7 @@ def _cmd_join(args: argparse.Namespace) -> int:
     )
     res = worker.run_until_complete(max_idle_polls=args.max_idle_polls)
     print(json.dumps(res, indent=2))
-    return 0
+    return 1 if res.get("status") == "failed" else 0
 
 
 def _cmd_gui(args: argparse.Namespace) -> int:

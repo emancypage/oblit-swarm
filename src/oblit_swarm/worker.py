@@ -480,7 +480,7 @@ class SwarmWorker:
         raise ValueError(f"unsupported stage: {stage}")
 
     def run_until_complete(self, *, max_idle_polls: int | None = None) -> dict[str, Any]:
-        """Run continuously until study completes, stop() is called, or max_idle_polls reached."""
+        """Run continuously until the study finishes, stop() is called, or max_idle_polls is reached."""
         idle_polls = 0
         with httpx.Client(timeout=httpx.Timeout(30.0, read=120.0), verify=self.ca_cert) as client:
             self.register(client)
@@ -504,6 +504,9 @@ class SwarmWorker:
                 st = client.get(f"{self._tracker_url()}/v1/studies/{self.study.study_id}/status").json()
                 if st.get("status") == "completed":
                     self._update_status(state="idle", stage_note="study completed")
+                    return st
+                if st.get("status") == "failed":
+                    self._update_status(state="idle", stage_note="study failed")
                     return st
                 idle_polls += 1
                 if max_idle_polls is not None and idle_polls >= max_idle_polls:

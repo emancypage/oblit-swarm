@@ -178,7 +178,7 @@ class DesktopController:
                     )
                     if r.status_code == 200:
                         remote_status = r.json()
-                        if remote_status.get("status") == "completed":
+                        if remote_status.get("status") in {"completed", "failed"}:
                             for key, tid in (
                                 ("tournament", "tournament_select"),
                                 ("bayesian", "bayesian_select"),
